@@ -114,13 +114,28 @@ export interface SimulationState {
   failures: FailureReason[]
 }
 
+/** One second of unsampled traffic, plus the cumulative counters at its end. */
+export interface Frame {
+  timeMs: number
+  incoming: number
+  throughput: number
+  p95: number
+  errors: number
+  hops: Record<string, number>
+  nodes: NodeSnapshot[]
+  totals: MetricsSnapshot
+  failures: FailureReason[]
+}
+
 export type WorkerCommand =
   | { type: 'init', config: SimulationConfig }
   | { type: 'advance', ticks: number }
+  | { type: 'sample', rates: number[] }
   | { type: 'health', nodeId: string, healthy: boolean }
   | { type: 'scale', nodeId: string, replicas: number }
   | { type: 'reset' }
 
 export type WorkerResponse =
   | { type: 'state', state: SimulationState }
+  | { type: 'frames', frames: Frame[] }
   | { type: 'error', message: string }

@@ -1,3 +1,9 @@
 node_modules/
 coverage/
 *.tsbuildinfo
+.next/
+next-env.d.ts
+.npm-cache/
+.local/
+test-results/
+playwright-report/

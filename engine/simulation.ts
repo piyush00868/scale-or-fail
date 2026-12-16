@@ -5,7 +5,7 @@ import { ServiceNode } from './node.ts'
 import type { Attempt, Request } from './node.ts'
 import { seededRandom } from './random.ts'
 import { Replication } from './replication.ts'
-import type { RequestEvent, SimulationConfig, SimulationState } from './types.ts'
+import type { Frame, RequestEvent, SimulationConfig, SimulationState } from './types.ts'
 
 export class Simulation {
   private config: SimulationConfig
@@ -15,6 +15,7 @@ export class Simulation {
   private scheduled = new Map<number, Array<() => void>>()
   private deadlines = new Map<number, Set<Attempt>>()
   private metrics = new Metrics()
+  private window: { metrics: Metrics, hops: Record<string, number> } | undefined
   private trace = new Trace()
   private replication: Replication
   private hourlyCost = 0
@@ -42,6 +43,28 @@ export class Simulation {
     const node = this.node(id)
     this.hourlyCost += (replicas - node.config.replicas) * node.config.costPerHour
     node.scale(this.now, replicas)
+  }
+
+  /** The interactive lab uses one continuous traffic profile. Collect every
+   * hop and completion here, before the UI trace is capped for transport. */
+  sample(rates: number[]): Frame[] {
+    const [traffic] = this.config.traffic
+    if (this.config.traffic.length !== 1 || !traffic) throw new Error('Expected one traffic profile')
+    if (rates.length > 60) throw new Error('Sample at most one minute at a time')
+    for (const rate of rates) requireInteger('rate', rate, 0)
+    return rates.map(rate => {
+      traffic.requestsPerSecond = rate
+      this.window = { metrics: new Metrics(), hops: {} }
+      const previous = this.metrics.generated
+      const { timeMs, nodes, metrics: totals, failures } = this.advance(1000)
+      const { metrics, hops } = this.window
+      this.window = undefined
+      const result = metrics.snapshot(1000, 0)
+      return {
+        timeMs, nodes, failures, totals, hops, incoming: totals.generated - previous,
+        throughput: result.succeeded, p95: result.p95Ms, errors: result.errorRate,
+      }
+    })
   }
 
   setHealth(id: string, healthy: boolean) {
@@ -199,6 +222,10 @@ export class Simulation {
       })
     }
     const next = this.node(link.to)
+    if (this.window) {
+      const key = JSON.stringify([link.from, link.to])
+      this.window.hops[key] = (this.window.hops[key] ?? 0) + 1
+    }
     const delayMs = link.delayMs ?? (next.config.region === node.config.region ? 1 : 40)
     this.event(attempt, 'hop', { to: link.to, delayMs })
     attempt.node = next
@@ -233,6 +260,7 @@ export class Simulation {
       }
     }
     this.metrics.success(this.now - request.startMs)
+    this.window?.metrics.success(this.now - request.startMs)
     this.event(attempt, 'success')
   }
 
@@ -252,6 +280,7 @@ export class Simulation {
       this.schedule(this.config.retryDelayMs ?? 20, () => this.begin(attempt.request, attempt.number + 1))
     } else {
       this.metrics.failed++
+      if (this.window) this.window.metrics.failed++
     }
   }
 }

@@ -12,6 +12,8 @@ function execute(command: WorkerCommand): WorkerResponse {
   } else {
     if (!simulation || !initial) throw new Error('Initialize the simulation first')
     switch (command.type) {
+      case 'sample':
+        return { type: 'frames', frames: simulation.sample(command.rates) }
       case 'advance':
         return { type: 'state', state: simulation.advance(command.ticks) }
       case 'health':
